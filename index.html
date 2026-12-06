@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html dir="rtl" lang="he">
+<head>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#1f3864">
+<title>העבודות של סבא</title>
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: Arial, sans-serif; margin: 0; padding: 18px; background: #f4f6f9; color: #1a1a1a; }
+  h1 { font-size: 26px; text-align: center; margin: 4px 0 18px; }
+  .mic {
+    display: block; width: 100%; padding: 34px 10px; font-size: 30px; font-weight: bold;
+    border: none; border-radius: 22px; background: #1f3864; color: #fff; cursor: pointer;
+  }
+  .mic.listening { background: #c62828; }
+  .hint { text-align: center; font-size: 17px; color: #555; margin: 10px 0 18px; line-height: 1.5; }
+  label { display: block; font-size: 20px; font-weight: bold; margin: 14px 0 6px; }
+  input, textarea {
+    width: 100%; font-size: 22px; padding: 12px; border: 2px solid #c5ccd6; border-radius: 12px; background: #fff;
+  }
+  textarea { min-height: 90px; font-size: 18px; }
+  .save {
+    display: block; width: 100%; margin-top: 22px; padding: 24px; font-size: 28px; font-weight: bold;
+    border: none; border-radius: 22px; background: #2e7d32; color: #fff; cursor: pointer;
+  }
+  .save:disabled { background: #9e9e9e; }
+  .msg { text-align: center; font-size: 24px; font-weight: bold; margin-top: 18px; min-height: 30px; }
+  .ok { color: #2e7d32; } .err { color: #c62828; }
+</style>
+</head>
+<body>
+  <h1>העבודות של סבא</h1>
+
+  <button id="mic" class="mic">🎤 עבודה חדשה</button>
+  <div class="hint">לוחצים ואומרים, למשל:<br><b>"לקוח יוסי לוי, עבודה החלפת ברז, מחיר 800"</b></div>
+
+  <label for="raw">מה נאמר</label>
+  <textarea id="raw" placeholder="אם ההקלטה לא עובדת: לוחצים כאן ועל המיקרופון במקלדת"></textarea>
+
+  <label for="name">לקוח</label>
+  <input id="name">
+
+  <label for="work">עבודה</label>
+  <input id="work">
+
+  <label for="price">מחיר (₪)</label>
+  <input id="price" inputmode="numeric">
+
+  <button id="save" class="save">✅ שמור</button>
+  <div id="msg" class="msg"></div>
+
+<script>
+  // ⬇️ להדביק כאן את הקישור של ה-Apps Script שמסתיים ב-/exec
+  const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbx2h7Ks8a1P_BUHOz_gIpkmNbqdYzcszJCPCNzcFHxx75ic9xYbQ9i7pkSwvuA3LX0_/exec';
+
+  const $ = id => document.getElementById(id);
+  const CURRENCY = /(שקלים|שקל|ש"ח|ש״ח|₪)/g;
+
+  // מפרק משפט אחד ללקוח, עבודה ומחיר
+  function parse(text) {
+    let t = text.trim();
+    let name = '', work = '', price = '';
+
+    const nums = t.match(/\d[\d,.]*/g);
+    if (nums) price = nums[nums.length - 1].replace(/[,.]$/, '').replace(/,/g, '');
+
+    if (/לקוח/.test(t) && /עבודה/.test(t)) {
+      // מצב מילות מפתח: "לקוח ... עבודה ... מחיר ..."
+      const m = t.match(/לקוח\s*[:,]?\s*(.*?)\s*[,.]?\s*עבודה\s*[:,]?\s*(.*?)(?:\s*[,.]?\s*מחיר.*)?$/);
+      if (m) { name = m[1]; work = m[2]; }
+    } else {
+      // בלי מילות מפתח: מה שלפני הפסיק הראשון הוא הלקוח (או שתי המילים הראשונות)
+      let rest = t;
+      if (nums) rest = rest.replace(nums[nums.length - 1], '');
+      rest = rest.replace(CURRENCY, '').replace(/מחיר/g, '').trim();
+      const parts = rest.split(/\s*[,،]\s*/).filter(Boolean);
+      if (parts.length >= 2) { name = parts[0]; work = parts.slice(1).join(', '); }
+      else { const w = rest.split(/\s+/); name = w.slice(0, 2).join(' '); work = w.slice(2).join(' '); }
+    }
+
+    if (nums) work = work.replace(nums[nums.length - 1], '');
+    work = work.replace(CURRENCY, '').replace(/[\s,.]+$/, '').trim();
+    name = name.replace(/[\s,.]+$/, '').trim();
+    return { name, work, price };
+  }
+
+  function fillFromText() {
+    const p = parse($('raw').value);
+    $('name').value = p.name;
+    $('work').value = p.work;
+    $('price').value = p.price;
+  }
+  $('raw').addEventListener('input', fillFromText);
+
+  // הקלטה עם זיהוי הדיבור של כרום
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const micBtn = $('mic');
+  micBtn.addEventListener('click', () => {
+    $('msg').textContent = '';
+    if (!SR) return keyboardFallback();
+    const rec = new SR();
+    rec.lang = 'he-IL';
+    rec.interimResults = false;
+    rec.maxAlternatives = 1;
+    rec.onstart = () => { micBtn.classList.add('listening'); micBtn.textContent = '🔴 מקשיב... דבר עכשיו'; };
+    rec.onend = () => { micBtn.classList.remove('listening'); micBtn.textContent = '🎤 עבודה חדשה'; };
+    rec.onerror = () => keyboardFallback();
+    rec.onresult = e => {
+      $('raw').value = e.results[0][0].transcript;
+      fillFromText();
+    };
+    rec.start();
+  });
+
+  function keyboardFallback() {
+    micBtn.classList.remove('listening');
+    micBtn.textContent = '🎤 עבודה חדשה';
+    show('לחץ על המיקרופון במקלדת ודבר', 'err');
+    $('raw').focus();
+  }
+
+  function show(text, cls) { const m = $('msg'); m.textContent = text; m.className = 'msg ' + cls; }
+
+  $('save').addEventListener('click', () => {
+    const job = { name: $('name').value, work: $('work').value, price: $('price').value, raw: $('raw').value };
+    if (!job.name && !job.work && !job.raw) return show('עוד לא נאמר כלום', 'err');
+    const btn = $('save');
+    btn.disabled = true; btn.textContent = 'שומר...';
+    fetch(SCRIPT_URL, { method: 'POST', body: JSON.stringify(job) })
+      .then(r => r.json())
+      .then(res => {
+        if (!res.ok) throw new Error(res.error);
+        show('נשמר ✅', 'ok');
+        ['raw', 'name', 'work', 'price'].forEach(id => $(id).value = '');
+      })
+      .catch(() => show('לא נשמר, נסה שוב', 'err'))
+      .finally(() => { btn.disabled = false; btn.textContent = '✅ שמור'; });
+  });
+</script>
+</body>
+</html>
